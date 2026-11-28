@@ -21,7 +21,7 @@ flowchart TD
     mastered --> publish["publish_to_spotify.rb<br/>(aws / curl / ffprobe)"]
     meta -.->|タイトル・説明を参照| publish
     publish -->|MP3 アップロード| r2[("Cloudflare R2")]
-    publish -->|feed.xml ステージ| feedrepo[("bytecafe-fm/feed<br/>(GitHub PR & Actions)")]
+    publish -->|feed.xml ステージ| feedrepo[("フィード管理リポジトリ<br/>(GitHub PR & Actions)")]
     feedrepo -->|マージで自動配信| r2
     r2 -->|RSS フィード| spotify(["Spotify for Creators 等<br/>Podcast プラットフォーム"])
 ```
@@ -155,24 +155,24 @@ ruby publish_to_spotify.rb ./mastered \
 
 `--dry-run` を付けるとアップロードや `feed.xml` 更新を行わず、追加予定のタイトル・公開日時・MP3 URL のみ表示します。
 
-#### 公開前レビュー（GitHub PR 連携フロー）
+#### 公開前レビュー（外部フィード管理リポジトリ連携フロー）
 
-共同録音メンバーとタイトル・説明文をレビュー・Approve してから公開する場合、別リポジトリ [`bytecafe-fm/feed`](https://github.com/bytecafe-fm/feed) と連携します。
+共同制作メンバーとタイトル・説明文を GitHub PR でレビュー・Approve してから公開したい場合、`feed.xml` の管理・配信を担う外部のフィード管理リポジトリと連携できます。
 
-1. `podcast.yml` に `feed_path: "../bytecafe-fm/feed/feed.xml"` を設定
-2. `--no-publish` でステージ（MP3 を R2 にアップロードし、`bytecafe-fm/feed/feed.xml` に `<item>` を追加）
+1. `podcast.yml` に外部フィード管理リポジトリ内の `feed.xml` パスを設定（例: `feed_path: "../<your-feed-repo>/feed.xml"`）
+2. `--no-publish` でステージ（MP3 を R2 にアップロードし、指定した `feed.xml` に `<item>` を追加）
    ```sh
    ruby publish_to_spotify.rb ./mastered --no-publish
    ```
-3. `bytecafe-fm/feed` リポジトリでトピックブランチを作成して PR を作成
+3. フィード管理リポジトリ側でトピックブランチを作成して PR を作成
    ```sh
-   cd ../bytecafe-fm/feed
+   cd ../<your-feed-repo>
    git switch -c episode/epXX
    git commit -am "feat: add episode XX"
    git push -u origin episode/epXX
    gh pr create --fill
    ```
-4. GitHub 上で PR の Checks（エピソードサマリー）を確認し、メンバーの Approve 後に `main` へマージすると、GitHub Actions により Cloudflare R2 に自動配信されます。
+4. GitHub PR 上で差分（タイトル・説明文など）をレビュー・Approve して `main` へマージすると、フィード管理リポジトリ側の GitHub Actions 等により Cloudflare R2 へ自動配信する運用が可能です。
 
 ※ 従来通り本リポジトリ単体で完結させたい場合は、`feed.xml` を直接編集したあと `ruby publish_to_spotify.rb --publish-feed` を実行して R2 に直接アップロードすることも可能です。
 
@@ -189,6 +189,6 @@ ruby publish_to_spotify.rb ./mastered \
 4. `ruby generate_episode_metadata.rb ./mastered`（カット依頼があれば編集し直す）
 5. （初回のみ）`ruby publish_to_spotify.rb --bootstrap` → Spotify for Creators で RSS URL を差し替え
 6. `ruby publish_to_spotify.rb ./mastered --start-date <YYYY-MM-DDTHH:MM:SS+09:00> --no-publish`（ステージ）
-7. `bytecafe-fm/feed` 側でブランチ作成・PR 作成
-8. 共同録音メンバーによる PR レビュー・Approve
-9. `main` ブランチへマージ（GitHub Actions により R2 へ自動配信）
+7. 外部のフィード管理リポジトリ側でブランチ作成・PR 作成（本リポジトリ単体で完結させる場合はローカルの `feed.xml` を確認・修正して `ruby publish_to_spotify.rb --publish-feed`）
+8. メンバーによる PR レビュー・Approve
+9. `main` ブランチへマージ（フィード管理リポジトリ側の GitHub Actions 等により R2 へ自動配信）
