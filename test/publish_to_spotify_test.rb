@@ -226,6 +226,18 @@ class PublishToSpotifyTest < Minitest::Test
     assert_equal 'https://ex.com/a%20b.mp3', r2_public_url(cfg, 'a b.mp3')
   end
 
+  # feed.xml は CDN 経由の公開 URL ではなく R2 から直接取得する
+  def test_r2_download_uses_aws_s3_cp_from_bucket
+    cfg = { 'r2' => { 'bucket' => 'bkt', 'account_id' => 'acct' } }
+    calls = []
+    ok = Struct.new(:success?).new(true)
+    fake = ->(*args) { calls << args; ['', '', ok] }
+    Open3.stub(:capture3, fake) { assert r2_download('pod/feed.xml', '/tmp/x.xml', cfg) }
+    cmd = calls.first.drop(1)
+    assert_equal ['aws', 's3', 'cp', 's3://bkt/pod/feed.xml', '/tmp/x.xml'], cmd.first(5)
+    assert_includes cmd, format(R2_ENDPOINT_TEMPLATE, 'acct')
+  end
+
   # ---- feed golden test (locks REXML serialization) ----
 
   def test_append_item_matches_golden_serialization
