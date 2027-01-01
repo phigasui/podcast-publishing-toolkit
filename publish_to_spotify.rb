@@ -146,6 +146,21 @@ def r2_object_exists?(key, config)
   status.success?
 end
 
+def r2_download(key, local_path, config)
+  bucket = config.dig('r2', 'bucket')
+  account_id = config.dig('r2', 'account_id')
+  cmd = [
+    'aws', 's3', 'cp', "s3://#{bucket}/#{key}", local_path,
+    '--endpoint-url', r2_endpoint(account_id)
+  ]
+  _stdout, stderr, status = Open3.capture3(aws_env, *cmd)
+  unless status.success?
+    warn "  ERROR: aws s3 cp failed for #{key}: #{stderr.strip}"
+    return false
+  end
+  true
+end
+
 # ---------- HTTP download ----------
 
 def download_url(url, local_path)
@@ -390,6 +405,11 @@ def run_publish_feed(config, options)
   puts "Feed URL: #{r2_public_url(config, FEED_KEY_NAME)}"
 end
 
+# R2 上の feed.xml と手元の feed.xml（local）から、今回のベースにするフィードを決める。
+# R2 は公開 URL（CDN キャッシュが挟まりうる）ではなく aws s3 cp で直接取得する。
+# 手元が R2 の全エピソードを含むならローカルを優先する（--no-publish でステージした回や
+# 手直しを消さないため）。手元が R2 の部分集合なら R2 で置き換え、双方に相手に無い回が
+# あるときは上書きせずに止める。
 def fetch_current_feed(config, local)
   feed_key = r2_key(config, FEED_KEY_NAME)
   unless r2_object_exists?(feed_key, config)
@@ -398,10 +418,47 @@ def fetch_current_feed(config, local)
     exit 1
   end
 
-  feed_url = r2_public_url(config, FEED_KEY_NAME)
-  puts "Downloading current feed.xml from #{feed_url} ..."
-  unless download_url(feed_url, local)
-    warn 'Failed to fetch current feed.xml.'
+  target = File.exist?(local) ? File.realpath(local) : local
+  remote_tmp = "#{target}.remote.tmp"
+  begin
+    puts "Downloading current feed.xml from s3://#{config.dig('r2', 'bucket')}/#{feed_key} ..."
+    unless r2_download(feed_key, remote_tmp, config)
+      warn 'Failed to fetch current feed.xml.'
+      exit 1
+    end
+
+    unless File.exist?(local)
+      File.rename(remote_tmp, target)
+      return
+    end
+
+    choose_feed_base!(local, target, remote_tmp)
+  ensure
+    File.delete(remote_tmp) if File.exist?(remote_tmp)
+  end
+end
+
+def choose_feed_base!(local, target, remote_tmp)
+  local_guids = existing_guids(load_feed(local))
+  remote_guids = existing_guids(load_feed(remote_tmp))
+  local_only = local_guids - remote_guids
+  remote_only = remote_guids - local_guids
+
+  if remote_only.empty?
+    if local_only.empty?
+      puts "Using local #{File.expand_path(local)} (same episodes as R2)."
+    else
+      puts "Using local #{File.expand_path(local)}: keeping #{local_only.size} staged item(s) not yet on R2."
+    end
+  elsif local_only.empty?
+    puts "Local #{File.expand_path(local)} is behind R2 (#{remote_only.size} item(s) missing); replacing it with R2's feed.xml."
+    File.chmod(File.stat(target).mode & 0o7777, remote_tmp)
+    File.rename(remote_tmp, target)
+  else
+    warn "Error: local #{File.expand_path(local)} and R2 feed.xml have diverged."
+    warn "  Only on R2:   #{remote_only.to_a.sort.first(5).join(', ')}#{remote_only.size > 5 ? ', ...' : ''}"
+    warn "  Only locally: #{local_only.to_a.sort.first(5).join(', ')}#{local_only.size > 5 ? ', ...' : ''}"
+    warn 'Reconcile them by hand (or publish/remove the local copy) and rerun.'
     exit 1
   end
 end
@@ -532,8 +589,8 @@ def find_mp3_files!(mp3_dir)
   mp3_files
 end
 
-# Fetch the current feed.xml from R2 into local_feed and parse it, returning the
-# REXML document alongside the set of guids already present.
+# Resolve the base feed.xml (local-first, see fetch_current_feed) into local_feed and
+# parse it, returning the REXML document alongside the set of guids already present.
 def prepare_feed(config, local_feed)
   fetch_current_feed(config, local_feed)
   doc = load_feed(local_feed)
