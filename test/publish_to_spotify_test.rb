@@ -334,4 +334,17 @@ class PublishToSpotifyTest < Minitest::Test
       assert_equal 'Thu, 08 Jan 2026 09:00:00 +0900', episode[:pub_date].rfc2822
     end
   end
+
+  # ---- MP3 listing ----
+
+  def test_find_mp3_files_matches_extension_case_insensitively
+    Dir.mktmpdir do |dir|
+      %w[b.MP3 a.mp3 c.Mp3 ._a.mp3 notes.txt d.mp3.meta.json].each { |n| File.write(File.join(dir, n), 'x') }
+
+      files = find_mp3_files!(dir)
+
+      assert_equal %w[a.mp3 b.MP3 c.Mp3], files.map { |f| File.basename(f) }
+      assert_equal PodcastToolkit::Agy.mp3_files(dir), files
+    end
+  end
 end
