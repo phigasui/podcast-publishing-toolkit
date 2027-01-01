@@ -304,6 +304,62 @@ class PublishToSpotifyTest < Minitest::Test
     end
   end
 
+  def test_write_feed_follows_dangling_and_chained_relative_symlinks
+    doc = load_feed(File.join(FIXTURES, 'feed_min.xml'))
+    Dir.mktmpdir do |dir|
+      sub = File.join(dir, 'sub')
+      Dir.mkdir(sub)
+      real = File.join(dir, 'real.xml')
+      mid = File.join(sub, 'mid.xml')
+      link = File.join(sub, 'feed.xml')
+      File.symlink('../real.xml', mid)
+      File.symlink('mid.xml', link)
+
+      write_feed(doc, link)
+
+      assert File.symlink?(link)
+      assert File.symlink?(mid)
+      assert File.exist?(real)
+      assert_match(/\A<\?xml version="1.0" encoding="UTF-8"\?>\n<rss/, File.read(real))
+      assert_equal File.read(real), File.read(link)
+      assert_equal %w[real.xml sub], Dir.children(dir).sort
+      assert_equal %w[feed.xml mid.xml], Dir.children(sub).sort
+    end
+  end
+
+  def test_write_feed_raises_eloop_on_symlink_cycle
+    doc = load_feed(File.join(FIXTURES, 'feed_min.xml'))
+    Dir.mktmpdir do |dir|
+      a = File.join(dir, 'a.xml')
+      b = File.join(dir, 'b.xml')
+      File.symlink('b.xml', a)
+      File.symlink('a.xml', b)
+
+      assert_raises(Errno::ELOOP) { write_feed(doc, a) }
+      assert File.symlink?(a)
+      assert File.symlink?(b)
+      assert_equal %w[a.xml b.xml], Dir.children(dir).sort
+    end
+  end
+
+  def test_write_feed_cleans_up_tmp_on_sigterm
+    doc = load_feed(File.join(FIXTURES, 'feed_min.xml'))
+    Dir.mktmpdir do |dir|
+      out = File.join(dir, 'feed.xml')
+      File.write(out, 'ORIGINAL')
+      broken = Object.new
+      def broken.write(_node, io)
+        io.write('<rss partial')
+        raise SignalException, 'TERM'
+      end
+      REXML::Formatters::Default.stub(:new, broken) do
+        assert_raises(SignalException) { write_feed(doc, out) }
+      end
+      assert_equal 'ORIGINAL', File.read(out)
+      assert_equal ['feed.xml'], Dir.children(dir)
+    end
+  end
+
   def test_ensure_itunes_namespace_is_idempotent
     doc = load_feed(File.join(FIXTURES, 'feed_min.xml'))
     ensure_itunes_namespace(doc)
