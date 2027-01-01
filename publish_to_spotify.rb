@@ -307,12 +307,24 @@ def append_item(doc, title:, description:, pub_date:, guid:, mp3_url:, mp3_size:
   end
 end
 
+# 書き込み途中の例外・中断で feed.xml が途中で切れたまま残らないよう、
+# 同じディレクトリの一時ファイルに書いてから rename で置き換える。
+# feed_path がシンボリックリンクならリンク先を置き換え、既存ファイルのパーミッションは引き継ぐ。
 def write_feed(doc, path)
+  target = File.exist?(path) ? File.realpath(path) : path
+  tmp = "#{target}.tmp"
   formatter = REXML::Formatters::Default.new
-  File.open(path, 'w') do |f|
-    f.write(%(<?xml version="1.0" encoding="UTF-8"?>\n))
-    formatter.write(doc.root, f)
-    f.write("\n")
+  begin
+    File.open(tmp, 'w') do |f|
+      f.write(%(<?xml version="1.0" encoding="UTF-8"?>\n))
+      formatter.write(doc.root, f)
+      f.write("\n")
+    end
+    File.chmod(File.stat(target).mode & 0o7777, tmp) if File.exist?(target)
+    File.rename(tmp, target)
+  rescue StandardError, Interrupt
+    File.delete(tmp) if File.exist?(tmp)
+    raise
   end
 end
 

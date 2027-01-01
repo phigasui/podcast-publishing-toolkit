@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
+require 'minitest/mock'
 require 'tmpdir'
 require 'time'
 require 'stringio'
@@ -253,6 +254,42 @@ class PublishToSpotifyTest < Minitest::Test
 
     expected = File.read(File.join(FIXTURES, 'feed_after_append.xml'))
     assert_equal expected, actual
+  end
+
+  def test_write_feed_keeps_existing_file_when_serialization_fails
+    doc = load_feed(File.join(FIXTURES, 'feed_min.xml'))
+    Dir.mktmpdir do |dir|
+      out = File.join(dir, 'feed.xml')
+      File.write(out, 'ORIGINAL')
+      broken = Object.new
+      def broken.write(_node, io)
+        io.write('<rss partial')
+        raise IOError, 'disk full'
+      end
+      REXML::Formatters::Default.stub(:new, broken) do
+        assert_raises(IOError) { write_feed(doc, out) }
+      end
+      assert_equal 'ORIGINAL', File.read(out)
+      assert_equal ['feed.xml'], Dir.children(dir)
+    end
+  end
+
+  def test_write_feed_preserves_mode_and_symlink
+    doc = load_feed(File.join(FIXTURES, 'feed_min.xml'))
+    Dir.mktmpdir do |dir|
+      real = File.join(dir, 'real.xml')
+      File.write(real, 'OLD')
+      File.chmod(0o640, real)
+      link = File.join(dir, 'feed.xml')
+      File.symlink(real, link)
+
+      write_feed(doc, link)
+
+      assert File.symlink?(link)
+      assert_equal 0o640, File.stat(real).mode & 0o777
+      assert_match(/\A<\?xml version="1.0" encoding="UTF-8"\?>\n<rss/, File.read(real))
+      assert_equal %w[feed.xml real.xml], Dir.children(dir).sort
+    end
   end
 
   def test_ensure_itunes_namespace_is_idempotent
