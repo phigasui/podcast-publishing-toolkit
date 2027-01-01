@@ -322,11 +322,33 @@ def append_item(doc, title:, description:, pub_date:, guid:, mp3_url:, mp3_size:
   end
 end
 
+MAX_SYMLINK_HOPS = 40
+
+# File.realpath はリンク切れで ENOENT になるため、未作成のリンク先も readlink で辿る。
+def resolve_feed_target(path)
+  current = path
+  MAX_SYMLINK_HOPS.times do
+    return File.realpath(current) if File.exist?(current)
+    return current unless File.symlink?(current)
+
+    base = File.realpath(File.dirname(current))
+    link = File.readlink(current)
+    joined = File.absolute_path?(link) ? link : File.join(base, link)
+    parent = File.dirname(joined)
+    current = if !link.end_with?('/') && File.directory?(parent) && !%w[. ..].include?(File.basename(joined))
+                File.join(File.realpath(parent), File.basename(joined))
+              else
+                joined
+              end
+  end
+  raise Errno::ELOOP, path
+end
+
 # 書き込み途中の例外・中断で feed.xml が途中で切れたまま残らないよう、
 # 同じディレクトリの一時ファイルに書いてから rename で置き換える。
-# feed_path がシンボリックリンクならリンク先を置き換え、既存ファイルのパーミッションは引き継ぐ。
+# feed_path がシンボリックリンク（リンク切れを含む）ならリンク先を置き換え、既存ファイルのパーミッションは引き継ぐ。
 def write_feed(doc, path)
-  target = File.exist?(path) ? File.realpath(path) : path
+  target = resolve_feed_target(path)
   tmp = "#{target}.tmp"
   formatter = REXML::Formatters::Default.new
   begin
@@ -337,9 +359,8 @@ def write_feed(doc, path)
     end
     File.chmod(File.stat(target).mode & 0o7777, tmp) if File.exist?(target)
     File.rename(tmp, target)
-  rescue StandardError, Interrupt
+  ensure
     File.delete(tmp) if File.exist?(tmp)
-    raise
   end
 end
 
@@ -418,7 +439,7 @@ def fetch_current_feed(config, local)
     exit 1
   end
 
-  target = File.exist?(local) ? File.realpath(local) : local
+  target = resolve_feed_target(local)
   remote_tmp = "#{target}.remote.tmp"
   begin
     puts "Downloading current feed.xml from s3://#{config.dig('r2', 'bucket')}/#{feed_key} ..."

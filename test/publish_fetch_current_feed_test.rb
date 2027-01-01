@@ -98,6 +98,21 @@ class FetchCurrentFeedTest < Minitest::Test
     end
   end
 
+  def test_creates_target_through_dangling_symlink
+    Dir.mktmpdir do |dir|
+      real = File.join(dir, 'real.xml')
+      link = File.join(dir, 'feed.xml')
+      File.symlink('real.xml', link)
+      $remote_feed = feed_xml('ep1.mp3')
+
+      quietly { fetch_current_feed(CONFIG, link) }
+      assert File.symlink?(link)
+      assert File.exist?(real)
+      assert_equal $remote_feed, File.read(real)
+      assert_no_tmp(dir)
+    end
+  end
+
   def test_diverged_feeds_abort_without_touching_local
     Dir.mktmpdir do |dir|
       local = File.join(dir, 'feed.xml')
