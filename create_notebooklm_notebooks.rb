@@ -4,6 +4,7 @@ require 'open3'
 require 'json'
 require 'uri'
 require 'set'
+require_relative 'lib/podcast_toolkit/agy'
 require_relative 'lib/podcast_toolkit/nlm'
 
 WAIT_TIMEOUT = 1200
@@ -191,7 +192,7 @@ def run_import(mp3_files)
   skipped = 0
 
   mp3_files.each_with_index do |mp3, i|
-    title = File.basename(mp3, ".mp3")
+    title = File.basename(mp3).sub(/\.mp3\z/i, "")
     filename = File.basename(mp3)
     puts "[#{i + 1}/#{mp3_files.size}] #{title}"
 
@@ -249,7 +250,7 @@ def run_backfill(mp3_files)
   failed = 0
 
   mp3_files.each_with_index do |mp3, i|
-    title = File.basename(mp3, ".mp3")
+    title = File.basename(mp3).sub(/\.mp3\z/i, "")
     filename = File.basename(mp3)
     puts "[#{i + 1}/#{mp3_files.size}] #{title}"
 
@@ -306,7 +307,7 @@ def main
     exit 1
   end
 
-  mp3_files = Dir.glob(File.join(mp3_dir, "*.mp3")).sort
+  mp3_files = PodcastToolkit::Agy.mp3_files(mp3_dir)
 
   if mp3_files.empty?
     puts "No MP3 files found in #{mp3_dir}"

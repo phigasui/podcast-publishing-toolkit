@@ -580,8 +580,10 @@ def resolve_schedule!(config, options)
     explicit_start: !options[:start_date].nil? }
 end
 
+# metadata 生成 (generate_episode_metadata.rb) と同じ規則で列挙する。
+# 大小区別のあるファイルシステムでも EP01.MP3 を公開対象から落とさない。
 def find_mp3_files!(mp3_dir)
-  mp3_files = Dir.glob(File.join(mp3_dir, '*.mp3')).sort
+  mp3_files = PodcastToolkit::Agy.mp3_files(mp3_dir)
   if mp3_files.empty?
     warn "No MP3 files found in #{mp3_dir}"
     exit 1
@@ -710,7 +712,7 @@ def publish_episodes(mp3_files, feed, filename_to_notebook, schedule, config, op
 
   mp3_files.each_with_index do |mp3, i|
     filename = File.basename(mp3)
-    puts "[#{i + 1}/#{mp3_files.size}] #{File.basename(mp3, '.mp3')}"
+    puts "[#{i + 1}/#{mp3_files.size}] #{filename.sub(/\.mp3\z/i, '')}"
 
     status, sleep_after = publish_one_episode(
       mp3, filename, feed, filename_to_notebook, schedule, next_index, config, options

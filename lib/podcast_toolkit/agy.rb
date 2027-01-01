@@ -147,8 +147,11 @@ module PodcastToolkit
     end
 
     # MP3 files in dir, matching .mp3 case-insensitively (EP01.MP3 too).
+    # Dotfiles (e.g. macOS AppleDouble "._EP01.mp3") are skipped, as Dir.glob('*.mp3') did.
     def mp3_files(dir)
-      Dir.children(dir).select { |name| name.match?(/\.mp3\z/i) }.sort.map { |name| File.join(dir, name) }
+      Dir.children(dir)
+         .select { |name| !name.start_with?('.') && name.match?(/\.mp3\z/i) }
+         .sort.map { |name| File.join(dir, name) }
     end
   end
 end
