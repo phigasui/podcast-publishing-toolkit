@@ -11,6 +11,7 @@ require 'time'
 require 'uri'
 require 'yaml'
 require_relative 'lib/podcast_toolkit/agy'
+require_relative 'lib/podcast_toolkit/ffmpeg'
 require_relative 'lib/podcast_toolkit/nlm'
 
 # Cloudflare R2 にマスタリング済み MP3 と RSS フィード (feed.xml) をアップロードし、
@@ -172,16 +173,7 @@ def download_url(url, local_path)
   false
 end
 
-# ---------- ffprobe ----------
-
-def mp3_duration_seconds(path)
-  cmd = ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
-         '-of', 'default=noprint_wrappers=1:nokey=1', path]
-  stdout, _stderr, status = Open3.capture3(*cmd)
-  return nil unless status.success?
-
-  stdout.strip.to_f
-end
+# ---------- Duration formatting ----------
 
 def format_duration(seconds)
   total = seconds.to_i
@@ -690,7 +682,7 @@ def publish_one_episode(mp3, filename, feed, filename_to_notebook, schedule, ind
   metadata = resolve_metadata(mp3, filename, filename_to_notebook)
   return [:failed, false] unless metadata
 
-  duration_sec = mp3_duration_seconds(mp3)
+  duration_sec = PodcastToolkit::FFmpeg.audio_duration(mp3)
   unless duration_sec
     warn '  WARN: ffprobe failed; skipping'
     return [:failed, false]
