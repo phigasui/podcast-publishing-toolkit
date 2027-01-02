@@ -1,13 +1,15 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
+require 'minitest/mock'
 require 'tmpdir'
 require 'stringio'
 require_relative '../publish_to_spotify'
 
 # Characterization test for run_publish's orchestration: skip/fail precedence,
 # counters, and next_index handling. The external I/O (R2, nlm, ffprobe) is
-# stubbed by redefining those top-level methods in this dedicated test process,
+# stubbed by redefining top-level helpers and stubbing
+# PodcastToolkit::FFmpeg.audio_duration in this dedicated test process,
 # so the loop logic is exercised without network/CLI access. Run in --dry-run so
 # no uploads or feed writes happen.
 
@@ -33,10 +35,6 @@ def fetch_metadata_note_text(notebook_id)
   return "タイトル: 良いタイトル\n\n説明: 良い説明です。" if notebook_id == 'nb_ok'
 
   'garbage that will not parse'
-end
-
-def mp3_duration_seconds(_path)
-  3661
 end
 
 class PublishRunPublishTest < Minitest::Test
@@ -87,6 +85,19 @@ class PublishRunPublishTest < Minitest::Test
     assert_equal 0, $notebook_map_calls
   end
 
+  def test_ffprobe_failure_marks_episode_failed
+    metas = {
+      'ep_json.meta.json' => JSON.generate('title' => 'JSON のタイトル', 'description' => 'JSON の説明',
+                                           'cut_requests' => [])
+    }
+    output = with_fixture_dir(%w[ep_json.mp3], metas, duration: nil) do |dir|
+      capture_streams { run_publish(dir, CONFIG, dry_run_options(dir)) }
+    end
+
+    assert_includes output, 'WARN: ffprobe failed; skipping'
+    assert_includes output, 'Added: 0, Skipped: 0, Failed: 1, Total: 1'
+  end
+
   private
 
   CONFIG = {
@@ -103,14 +114,14 @@ class PublishRunPublishTest < Minitest::Test
       feed_path: File.join(dir, 'feed.xml') }
   end
 
-  def with_fixture_dir(names = %w[ep_existing.mp3 ep_nometa.mp3 ep_nonb.mp3 ep_ok.mp3], metas = {})
+  def with_fixture_dir(names = %w[ep_existing.mp3 ep_nometa.mp3 ep_nonb.mp3 ep_ok.mp3], metas = {}, duration: 3661)
     Dir.mktmpdir do |dir|
       names.each do |name|
         File.write(File.join(dir, name), 'x' * 1024)
       end
       metas.each { |name, body| File.write(File.join(dir, name), body) }
       # The feed path is passed explicitly via options[:feed_path] (--feed).
-      yield dir
+      PodcastToolkit::FFmpeg.stub(:audio_duration, ->(_path) { duration }) { yield dir }
     end
   end
 
